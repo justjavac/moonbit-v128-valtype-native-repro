@@ -1,0 +1,140 @@
+name: Native V128 reproduction
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [README.md]
+  pull_request:
+    paths-ignore: [README.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: windows-x64
+            runner: windows-latest
+    env:
+      MOONBIT_INSTALL_VERSION: nightly
+      RESULTS: _build/ci-results
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install MoonBit on Linux and macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location https://cli.moonbitlang.com/install/unix.sh | bash -s "$MOONBIT_INSTALL_VERSION"
+          printf '%s\n' "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Install MoonBit on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri 'https://cli.moonbitlang.com/install/powershell.ps1' | Invoke-Expression
+          Join-Path $env:USERPROFILE '.moon/bin' | Out-File -LiteralPath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Record runner and toolchain
+        shell: bash
+        run: |
+          mkdir -p "$RESULTS"
+          {
+            printf 'Runner %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            moon version --all
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cl 2>&1 || true
+            else
+              cc --version
+            fi
+          } | tee "$RESULTS/toolchain.log"
+
+      - name: Build the reproducer and run controls
+        shell: bash
+        run: |
+          check() {
+            if moon check --target native --deny-warn > "$RESULTS/native-check.log" 2>&1; then
+              printf 'passed'
+            else
+              cat "$RESULTS/native-check.log" >&2
+              printf 'failed'
+            fi
+          }
+
+          run_probe() {
+            local name="$1"
+            shift
+            if "$@" > "$RESULTS/$name.stdout" 2> "$RESULTS/$name.stderr" &&
+               [[ "$(tr -d '\r' < "$RESULTS/$name.stdout")" == 65535 ]]; then
+              printf 'printed 65535'
+            else
+              cat "$RESULTS/$name.stdout" "$RESULTS/$name.stderr" >&2
+              printf 'failed'
+            fi
+          }
+
+          native_release() {
+            local log="$RESULTS/native-release-build.log"
+            if moon build --target native --release > "$log" 2>&1; then
+              run_probe native-release moon run . --target native --release
+            elif grep -Fq 'failed to compile generated C' "$log" &&
+                 grep -Eqi 'error(:| [A-Z][0-9]+:).*(moonbit_v128_(storage_)?t|__m128i|uint8x16_t)' "$log"; then
+              cat "$log" >&2
+              printf 'reproduced'
+            else
+              cat "$log" >&2
+              printf 'other build error'
+            fi
+          }
+
+          boxed_control() {
+            mkdir -p _build/boxed-control
+            cp moon.mod moon.pkg _build/boxed-control/
+            sed '/^#valtype$/d' main.mbt > _build/boxed-control/main.mbt
+            moon -C _build/boxed-control run . --target native --release
+          }
+
+          checked=$(check)
+          release=$(native_release)
+          debug=$(run_probe native-debug moon run . --target native)
+          wasm=$(run_probe wasm-release moon run . --target wasm --release)
+          boxed=$(run_probe without-valtype boxed_control)
+
+          {
+            printf '| Probe | Result |\n| --- | --- |\n'
+            printf '| Native check | %s |\n' "$checked"
+            printf '| Native release | %s |\n' "$release"
+            printf '| Native debug | %s |\n' "$debug"
+            printf '| Wasm release | %s |\n' "$wasm"
+            printf '| Native release without `#valtype` | %s |\n' "$boxed"
+          } | tee "$RESULTS/results.md" >> "$GITHUB_STEP_SUMMARY"
+
+          [[ "$checked" == passed &&
+             ( "$release" == reproduced || "$release" == 'printed 65535' ) &&
+             "$debug" == 'printed 65535' &&
+             "$wasm" == 'printed 65535' &&
+             "$boxed" == 'printed 65535' ]]
+
+      - name: Upload probe results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ env.RESULTS }}
