@@ -34,7 +34,20 @@ moon run . --target wasm --release
 
 Removing just the `#valtype` line also lets `moon run . --target native --release` print `65535`.
 
-## Tested environment
+## GitHub Actions results
+
+The 2026-11-29 run at commit `9541fcf` used Moon `0.1.20261127` (`e7779a8`) and moonc `v1.0.0-rc1+b11cf1d76-nightly` on every runner. All four jobs reproduced the generated-C type mismatch in native release. Each control printed `65535`. [Run and diagnostic artifacts](https://github.com/justjavac/moonbit-v128-valtype-native-repro/actions/runs/46213464991)
+
+| Runner | C compiler | Native check | Native release | Native debug | Wasm release | Native release without `#valtype` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Linux x64 (`ubuntu-24.04`) | GCC 13.3.0 | Passed | Reproduced | `65535` | `65535` | `65535` |
+| Linux ARM64 (`ubuntu-24.04-arm`) | GCC 13.3.0 | Passed | Reproduced | `65535` | `65535` | `65535` |
+| macOS ARM64 (`macos-15`) | Apple Clang 17.0.0 | Passed | Reproduced | `65535` | `65535` | `65535` |
+| Windows x64 (`windows-latest`) | MSVC 19.52.37029 | Passed | Reproduced (C2440) | `65535` | `65535` | `65535` |
+
+GCC and Apple Clang report incompatible vector and storage types. MSVC reports the same conversion errors as C2440. The workflow treats matching C diagnostics as a successful reproduction and saves the raw build logs for each runner.
+
+## Original local reproduction
 
 - Moon `0.1.20261126` (`ccd306a`) and moonc `v1.0.0-rc1+3c0520448` (2026-11-26)
 - Linux x86-64 on WSL2, kernel `6.6.87.2-microsoft-standard-WSL2`
