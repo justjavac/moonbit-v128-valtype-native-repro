@@ -1,6 +1,19 @@
 # MoonBit native release fails for `#valtype` with a `V128` field
 
-**Reproduced on Linux x64, Linux ARM64, macOS ARM64, and Windows x64.** `moon check` passes on all four runners. The native release C compiler rejects the generated code.
+**The `native` C backend fails to compile this reproducer in release mode on all four CI runners.** `moon check --target native` passes on each runner.
+
+## GitHub Actions results
+
+All rows use the same source and release mode. **Pass** means the program built and printed `65535`.
+
+| Backend | Linux x64 | Linux ARM64 | macOS ARM64 | Windows x64 |
+| --- | --- | --- | --- | --- |
+| `native` (C) | C compile error | C compile error | C compile error | C compile error |
+| `llvm` (experimental) | Pass | Disabled in toolchain | Pass | Pass |
+| `wasm` | Pass | Pass | Pass | Pass |
+| `wasm-gc` | Pass | Pass | Pass | Pass |
+
+On Linux ARM64, `moon check --target llvm` passed and the release build reported `LLVM backend is disabled`. Native debug and native release with `#valtype` removed both printed `65535` on every runner. CI tested commit `e79c235`. [CI run and raw diagnostics](https://github.com/justjavac/moonbit-v128-valtype-native-repro/actions/runs/46215134334)
 
 ## Reproduce
 
@@ -19,11 +32,3 @@ The generated struct stores the field as `moonbit_v128_storage_t`. The initializ
 error C2440: 'initializing': cannot convert from 'moonbit_v128_t' to 'uint64_t'
 error C2440: '=': cannot convert from 'moonbit_v128_storage_t' to 'moonbit_v128_t'
 ```
-
-## GitHub Actions results
-
-The CI run at commit `9541fcf` reproduced the type mismatch with GCC 13.3.0, Apple Clang 17.0.0, and MSVC 19.52.37029. All four runners printed `65535` in each of these controls. [Run and compiler logs](https://github.com/justjavac/moonbit-v128-valtype-native-repro/actions/runs/46213464991)
-
-- Native debug with `moon run . --target native`
-- Wasm release with `moon run . --target wasm --release`
-- Native release after removing `#valtype`
