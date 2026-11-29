@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/simd",
+}
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
+)
+
+pkgtype(kind: "executable")
+
+warnings = "-alert_experimental"
