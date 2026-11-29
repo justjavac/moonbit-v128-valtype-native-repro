@@ -70,10 +70,12 @@ jobs:
         shell: bash
         run: |
           check() {
-            if moon check --target native --deny-warn > "$RESULTS/native-check.log" 2>&1; then
+            local target="$1"
+            local log="$RESULTS/$target-check.log"
+            if moon check --target "$target" --deny-warn > "$log" 2>&1; then
               printf 'passed'
             else
-              cat "$RESULTS/native-check.log" >&2
+              cat "$log" >&2
               printf 'failed'
             fi
           }
@@ -104,6 +106,20 @@ jobs:
             fi
           }
 
+          llvm_release() {
+            local log="$RESULTS/llvm-release-build.log"
+            if moon build --target llvm --release > "$log" 2>&1; then
+              run_probe llvm-release moon run . --target llvm --release
+            else
+              cat "$log" >&2
+              if grep -Fq 'LLVM backend is disabled' "$log"; then
+                printf 'backend disabled'
+              else
+                printf 'build failed'
+              fi
+            fi
+          }
+
           boxed_control() {
             mkdir -p _build/boxed-control
             cp moon.mod moon.pkg _build/boxed-control/
@@ -111,10 +127,13 @@ jobs:
             moon -C _build/boxed-control run . --target native --release
           }
 
-          checked=$(check)
+          checked=$(check native)
           release=$(native_release)
           debug=$(run_probe native-debug moon run . --target native)
+          llvm_checked=$(check llvm)
+          llvm=$(llvm_release)
           wasm=$(run_probe wasm-release moon run . --target wasm --release)
+          wasm_gc=$(run_probe wasm-gc-release moon run . --target wasm-gc --release)
           boxed=$(run_probe without-valtype boxed_control)
 
           {
@@ -122,7 +141,10 @@ jobs:
             printf '| Native check | %s |\n' "$checked"
             printf '| Native release | %s |\n' "$release"
             printf '| Native debug | %s |\n' "$debug"
+            printf '| LLVM check | %s |\n' "$llvm_checked"
+            printf '| LLVM release | %s |\n' "$llvm"
             printf '| Wasm release | %s |\n' "$wasm"
+            printf '| Wasm GC release | %s |\n' "$wasm_gc"
             printf '| Native release without `#valtype` | %s |\n' "$boxed"
           } | tee "$RESULTS/results.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -130,6 +152,7 @@ jobs:
              ( "$release" == reproduced || "$release" == 'printed 65535' ) &&
              "$debug" == 'printed 65535' &&
              "$wasm" == 'printed 65535' &&
+             "$wasm_gc" == 'printed 65535' &&
              "$boxed" == 'printed 65535' ]]
 
       - name: Upload probe results and diagnostics
